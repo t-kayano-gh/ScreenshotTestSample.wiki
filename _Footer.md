@@ -117,3 +117,71 @@ fun WebViewScreenWithButtonWithoutAccompanist() {
         // webView.loadUrl("https://example.com/") // スクロールが不要なページ例
     }
 }
+
+Accompanist WebView を使わない場合の変更点
+
+AndroidView Composable の使用:
+
+factory ラムダで WebView インスタンスを生成して返します。このブロックはComposablesが最初にCompositionに入るときに一度だけ呼び出されます。
+update ラムダは、Recompositionが発生したときに factory で作成された View を更新するために呼び出されます。URLのロードなど、動的な変更をここに記述できます。
+WebView インスタンスの手動管理:
+
+remember を使用して WebView インスタンスを保持します。これにより、Recompositionが発生しても同じ WebView インスタンスが再利用されます。
+WebViewClient の設定や JavaScriptEnabled の設定も、この remember ブロック内で WebView インスタンスに対して直接行います。
+URLのロード:
+
+LaunchedEffect を使用して、webView.loadUrl() を呼び出します。これは WebView インスタンスが Compose に組み込まれた後にのみ実行されるようにするためです。
+なぜ Accompanist WebView が推奨されるのか？
+
+AndroidView を直接使用する方法でも機能しますが、Accompanist WebView は以下のような利点を提供するため、多くの場合推奨されます。
+
+状態管理の簡素化: rememberWebViewState や WebViewNavigator のようなヘルパー関数が提供されており、WebViewのライフサイクルやナビゲーションの状態管理がより簡単になります。
+ライフサイクルとの連携: Accompanist WebView は内部でWebViewのライフサイクルイベント（一時停止、再開など）を適切に処理します。AndroidView を直接使う場合、これらのライフサイクルイベントを手動で処理する必要がある場合があります（特にパフォーマンスが重要なアプリの場合）。
+バックプレスハンドリング: captureBackPresses などの便利な機能があり、WebView内部の履歴を使った戻る操作を簡単に実装できます。
+一般的なユースケースへの対応: Webコンテンツの表示に関する一般的な課題（例えば、JavaScriptとの連携やファイルダウンロードなど）に対して、より最適化されたAPIを提供していることがあります。
+したがって、特別な理由がない限り、Accompanist WebView を使う方が、より簡潔でメンテナンスしやすいコードになる傾向があります。しかし、もし依存関係を最小限に抑えたい、あるいは特定のカスタム動作が必要で Accompanist が提供する抽象化が邪魔になる場合は、AndroidView を直接使用する方法が有効です。
+
+
+ソース
+
+
+
+
+
+
+if (url == lastLoadedUrl) {こちらで最終的なページである可能性が高いと判定できるのはなぜですか
+
+
+if (url == lastLoadedUrl) で最終的なページである可能性が高いと判断できるのは、リダイレクトの動作原理に基づいています。
+
+Web ページの読み込みでは、ある URL をリクエストした際に、サーバー側またはクライアント側で別の URL へ自動的に転送されることがあります。これがリダイレクトです。
+
+WebViewClient のコールバックメソッドの呼び出し順序と、url および lastLoadedUrl の値の変化は以下のようになります。
+
+shouldOverrideUrlLoading(view: WebView?, url: String?):
+
+新しい URL の読み込みが開始される直前に呼び出されます。
+ここで lastLoadedUrl = url を実行することで、次に読み込まれる予定の URL を lastLoadedUrl に保持します。
+onPageStarted(view: WebView?, url: String?, favicon: Bitmap?):
+
+実際にページの読み込みが開始されたときに呼び出されます。
+ここでも lastLoadedUrl = url を実行していますが、これは shouldOverrideUrlLoading で設定された lastLoadedUrl が、リダイレクト後の実際の開始 URL と一致していることを確認する意味合いもあります。
+onPageFinished(view: WebView?, url: String?):
+
+ページの読み込みが完了したときに呼び出されます。
+引数の url は、読み込みが完了したページの最終的な URL を示します。
+if (url == lastLoadedUrl) の論理
+リダイレクトが発生している場合:
+
+例えば、http://example.com/old をリクエストしたが、これが http://example.com/new にリダイレクトされる場合を考えます。
+shouldOverrideUrlLoading や onPageStarted が http://example.com/old で呼ばれた後、http://example.com/new へリダイレクトが発生すると、再度 shouldOverrideUrlLoading や onPageStarted が http://example.com/new で呼ばれ、lastLoadedUrl は http://example.com/new に更新されます。
+このとき、http://example.com/old の onPageFinished が呼ばれたとしても、その際の url は http://example.com/old ですが、lastLoadedUrl はすでに http://example.com/new に更新されているため、url == lastLoadedUrl は false になります。
+リダイレクトが完了し、最終的なページが読み込まれた場合:
+
+リダイレクトが収束し、ある URL（例: http://example.com/final）のページが実際に最後まで読み込まれたとします。
+この場合、shouldOverrideUrlLoading や onPageStarted で lastLoadedUrl が http://example.com/final に設定され、その後の onPageFinished も同じ http://example.com/final で呼び出されます。
+結果として、onPageFinished の引数 url と、あなたが保持している lastLoadedUrl が一致するため、if (url == lastLoadedUrl) が true になります。
+まとめ
+この条件は、「現在読み込みが完了したページの URL が、最後に WebView がロードを開始した（またはリダイレクトによって次にロードしようとした）URL と同じである」ことを意味します。つまり、それ以上リダイレクトが発生せず、この URL が最終的な目的地であると判断できる可能性が高い、ということです。
+
+これにより、リダイレクト途中で何度も onPageFinished が呼ばれることを考慮し、最終的に表示されているページに対してのみスクロール判定の JavaScript を実行できます。
