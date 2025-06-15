@@ -1,176 +1,119 @@
-plugins {
-    alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.kotlin.android) apply false
-    alias(libs.plugins.kotlin.compose) apply false
+import android.content.Context
+import android.graphics.Bitmap
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 
-    id("io.github.takahirom.roborazzi") version "1.26.0" apply false
-}
+@Composable
+fun WebViewScreenWithButtonWithoutAccompanist() {
+    val context = LocalContext.current
+    var isScrollNeeded by remember { mutableStateOf(false) }
+    var lastLoadedUrl by remember { mutableStateOf<String?>(null) } // 最後に読み込まれたURLを追跡
 
+    // WebViewインスタンスを保持するためのmutableStateOf
+    // rememberSaveable はライフサイクル中に状態を保持するのに役立ちますが、
+    // ここではWebViewインスタンス自体は再作成されるためrememberで十分なことが多い
+    val webView = remember {
+        WebView(context).apply {
+            // JavaScriptを有効にする (スクロール判定に必要)
+            settings.javaScriptEnabled = true
+            // WebViewClientを設定
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    // ページの読み込みが開始されたら、前回のスクロール状態をリセットする
+                    isScrollNeeded = false
+                    lastLoadedUrl = url
+                    println("onPageStarted: $url")
+                }
 
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
-
-plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
-
-    // roborazzi
-    alias(libs.plugins.roborazzi)
-}
-
-roborazzi {
-    @OptIn(ExperimentalRoborazziApi::class)
-    generateComposePreviewRobolectricTests {
-        enable = true
-        packages = listOf("jp.gr.java_conf.kessel.screenshottestsample")
-    }
-}
-
-android {
-    namespace = "jp.gr.java_conf.kessel.screenshottestsample"
-    compileSdk = 35
-
-    defaultConfig {
-        applicationId = "jp.gr.java_conf.kessel.screenshottestsample"
-        minSdk = 29
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-        }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = "11"
-    }
-    buildFeatures {
-        compose = true
-    }
-
-    testOptions {
-        unitTests {
-            // Robolectric
-            isIncludeAndroidResources = true
-            all {
-                it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
-
-                it.useJUnit {
-                    if (project.hasProperty("screenshot")) {
-                        project.logger.lifecycle("Screenshot tests are included")
-                        includeCategories("com.github.takahirom.roborazzi.RoborazziPreviewParameterizedTests")
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    println("onPageFinished: $url")
+                    // ページが完全に読み込まれたら、スクロール判定を行うJavaScriptを注入
+                    // リダイレクトが続く場合、最終的なページで判定したい
+                    if (url == lastLoadedUrl) { // 最終的なページである可能性が高い場合に判定
+                        view?.evaluateJavascript(
+                            "(function() { " +
+                                    "var contentHeight = document.body.scrollHeight;" +
+                                    "var viewportHeight = window.innerHeight;" +
+                                    "return contentHeight > viewportHeight;" +
+                                    "})();"
+                        ) { result ->
+                            // JavaScriptの実行結果をパースして、スクロールが必要かどうかを設定
+                            isScrollNeeded = result.toBoolean()
+                            println("Scroll Needed: $isScrollNeeded for URL: $url")
+                        }
                     }
+                }
+
+                // リダイレクトを検知して、lastLoadedUrlを更新する
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    lastLoadedUrl = url
+                    println("shouldOverrideUrlLoading: $url")
+                    return false // デフォルトのロード処理を継続
                 }
             }
         }
     }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier
+                .weight(1f) // WebViewが画面の大部分を占めるようにする
+                .fillMaxWidth(),
+            factory = {
+                // ここでWebViewインスタンスを生成し、返却
+                // rememberで生成したインスタンスをここで返す
+                webView.apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                // recomposition時にWebViewのプロパティを更新する必要がある場合
+                // 例: URLが変わった場合などにここでloadUrlを呼び出す
+                // ただし、今回はWebViewClientでURLの追跡と読み込みを行うため、
+                // 基本的にはここに特別なロジックは不要
+            }
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = {
+                // ボタンが活性な時の処理
+                println("Button clicked!")
+            },
+            enabled = !isScrollNeeded, // isScrollNeededがtrueなら非活性、falseなら活性
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Text(text = "WebView外のボタン")
+        }
+    }
+
+    // デバッグ用にURLをセット
+    LaunchedEffect(Unit) {
+        // テスト用のURLを設定
+        // スクロールが必要なページと不要なページを切り替えて試してみてください
+        webView.loadUrl("https://developer.android.com/jetpack/compose/documentation") // スクロールが必要なページ例
+        // webView.loadUrl("https://example.com/") // スクロールが不要なページ例
+    }
 }
-
-dependencies {
-
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.ui)
-    implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.androidx.material3)
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.ui.test.junit4)
-    debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation(libs.androidx.ui.test.manifest)
-
-    // Robolectric
-    testImplementation(libs.junit)
-    testImplementation(libs.robolectric)
-    testImplementation(libs.androidx.espresso.core)
-    testImplementation(libs.androidx.ui.test.junit4)
-
-    // Roborazzi
-    testImplementation(libs.roborazzi)
-    testImplementation(libs.roborazzi.compose)
-    testImplementation(libs.roborazzi.rule)
-    testImplementation(libs.roborazzi.compose.preview.scanner.support)
-
-    // ComposablePreviewScanner
-    testImplementation(libs.composable.preview.scanner)
-
-    implementation(libs.androidx.compose.ui.tooling)
-}
-
-
-[versions]
-agp = "8.9.0"
-androidxJunit = "1.1.5"
-espressoCoreVersion = "3.5.1"
-kotlin = "2.0.21"
-coreKtx = "1.15.0"
-junit = "4.13.2"
-junitVersion = "1.2.1"
-espressoCore = "3.6.1"
-lifecycleRuntimeKtx = "2.8.7"
-activityCompose = "1.10.1"
-composeBom = "2024.09.00"
-
-robolectric = "4.14.1"
-
-roborazzi = "1.26.0"
-
-composable-preview-scanner = "0.5.1"
-
-androidx-compose-ui-tooling = "1.4.0"
-androidx-compose-ui-tooling-preview = "1.7.8"
-roborazziComposePreviewScannerSupport = "1.26.0"
-
-[libraries]
-androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
-androidx-espresso-core-v351 = { module = "androidx.test.espresso:espresso-core", version.ref = "espressoCoreVersion" }
-androidx-junit-v115 = { module = "androidx.test.ext:junit", version.ref = "androidxJunit" }
-junit = { group = "junit", name = "junit", version.ref = "junit" }
-androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
-androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }
-androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
-androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
-androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
-androidx-ui = { group = "androidx.compose.ui", name = "ui" }
-androidx-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
-androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
-androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
-androidx-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
-androidx-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
-androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
-
-robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
-
-roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
-roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
-roborazzi-compose-preview-scanner-support = { module = "io.github.takahirom.roborazzi:roborazzi-compose-preview-scanner-support", version.ref = "roborazziComposePreviewScannerSupport" }
-roborazzi-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
-
-composable-preview-scanner = { module = "io.github.sergio-sastre.ComposablePreviewScanner:android", version.ref = "composable-preview-scanner" }
-
-androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling", version.ref = "androidx-compose-ui-tooling" }
-androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview", version.ref = "androidx-compose-ui-tooling-preview" }
-
-[plugins]
-android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
-kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-
-roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
