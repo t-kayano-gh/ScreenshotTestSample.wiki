@@ -185,3 +185,81 @@ shouldOverrideUrlLoading や onPageStarted が http://example.com/old で呼ば�
 この条件は、「現在読み込みが完了したページの URL が、最後に WebView がロードを開始した（またはリダイレクトによって次にロードしようとした）URL と同じである」ことを意味します。つまり、それ以上リダイレクトが発生せず、この URL が最終的な目的地であると判断できる可能性が高い、ということです。
 
 これにより、リダイレクト途中で何度も onPageFinished が呼ばれることを考慮し、最終的に表示されているページに対してのみスクロール判定の JavaScript を実行できます。
+
+
+
+
+
+
+-------
+
+
+
+
+
+@Composable
+fun WebViewWithScrollDetection(
+    url: String,
+    modifier: Modifier = Modifier,
+    onButtonClick: () -> Unit
+) {
+    // スクロール要否フラグ
+    var canScroll by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // 1. WebView 部分（縦に伸ばす）
+        AndroidView(
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    // JS 評価を許可
+                    settings.javaScriptEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            // 2. ページ読み込み完了ごとに「スクロール可能か？」を JS でチェック
+                            view.evaluateJavascript(
+                                """
+                                (function() {
+                                  // body 全体の高さとビューポートの高さを比較
+                                  return document.body.scrollHeight > window.innerHeight;
+                                })();
+                                """.trimIndent()
+                            ) { result ->
+                                // result は "true" または "false" の文字列
+                                canScroll = (result == "true")
+                            }
+                        }
+                    }
+                    loadUrl(url)
+                }
+            },
+            update = { /* 必要なら URL の再読み込み など */ },
+            modifier = Modifier
+                .weight(1f)              // 画面の残りをぜんぶ WebView に使う
+                .fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 3. WebView 外のボタン
+        Button(
+            onClick = onButtonClick,
+            enabled = canScroll,
+            // 見た目の差をなくす：有効／無効どちらも同じ色
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                disabledContainerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
+            Text("次へ")
+        }
+    }
+}
